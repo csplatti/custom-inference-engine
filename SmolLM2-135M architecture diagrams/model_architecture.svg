@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1490" viewBox="0 0 1400 1490" role="img" aria-labelledby="title desc">
+<title id="title">SmolLM2-135M architecture reference</title>
+<desc id="desc">Full Llama causal language model flow alongside an expanded decoder layer showing RMSNorm, rotary attention, residual additions, and the gated SiLU feed-forward network.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker></defs>
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; fill: #15243b; }
+.title { font-size: 30px; font-weight: 700; }
+.heading { font-size: 21px; font-weight: 700; }
+.label { font-size: 17px; font-weight: 600; }
+.note { font-size: 15px; fill: #475569; }
+.small { font-size: 14px; fill: #475569; }
+.edge { fill: none; stroke: #64748b; stroke-width: 2; marker-end: url(#arrow); }
+</style><rect width="1400" height="1490" fill="#f8fafc"/>
+<text x="48" y="52" class="title" text-anchor="start">SmolLM2-135M · architecture reference</text>
+<text x="48" y="83" class="note" text-anchor="start">LlamaForCausalLM  /  hidden width 576  /  vocabulary 49,152  /  30 decoder layers</text>
+<text x="225" y="136" class="heading" text-anchor="middle">Full model</text>
+<rect x="50" y="165" width="350" height="70" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="195.0" class="label" text-anchor="middle">Input token IDs</text>
+<text x="225.0" y="220.0" class="note" text-anchor="middle">[B, T] integer IDs</text>
+<path class="edge" d="M 225 235 V 268"/>
+<rect x="50" y="270" width="350" height="84" rx="12" fill="#e0f2fe" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="307.0" class="label" text-anchor="middle">embed_tokens</text>
+<text x="225.0" y="332.0" class="note" text-anchor="middle">Embedding: 49,152 × 576</text>
+<text x="225" y="383" class="note" text-anchor="middle">Hidden states: [B, T, 576]</text>
+<path class="edge" d="M 225 394 V 427"/>
+<rect x="50" y="430" width="350" height="125" rx="12" fill="#ede9fe" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="487.5" class="label" text-anchor="middle">30 × LlamaDecoderLayer</text>
+<text x="225.0" y="512.5" class="note" text-anchor="middle">Layers 0–29 · same structure</text>
+<text x="225" y="584" class="small" text-anchor="middle">Each layer has its own weights</text>
+<path class="edge" d="M 225 595 V 637"/>
+<rect x="50" y="640" width="350" height="80" rx="12" fill="#dcfce7" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="675.0" class="label" text-anchor="middle">Final RMSNorm</text>
+<text x="225.0" y="700.0" class="note" text-anchor="middle">576 features · ε = 1e−5</text>
+<path class="edge" d="M 225 720 V 757"/>
+<rect x="50" y="760" width="350" height="85" rx="12" fill="#ffedd5" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="797.5" class="label" text-anchor="middle">lm_head</text>
+<text x="225.0" y="822.5" class="note" text-anchor="middle">Linear: 576 → 49,152</text>
+<path class="edge" d="M 225 845 V 887"/>
+<rect x="50" y="890" width="350" height="80" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="925.0" class="label" text-anchor="middle">Vocabulary logits</text>
+<text x="225.0" y="950.0" class="note" text-anchor="middle">[B, T, 49,152]</text>
+<path class="edge" d="M 225 970 V 1007"/>
+<rect x="50" y="1010" width="350" height="85" rx="12" fill="#fef3c7" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="1047.5" class="label" text-anchor="middle">Your engine selects logits[0, −1]</text>
+<text x="225.0" y="1072.5" class="note" text-anchor="middle">49,152 next-token scores</text>
+<path class="edge" d="M 225 1095 V 1132"/>
+<rect x="50" y="1135" width="350" height="85" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="225.0" y="1172.5" class="label" text-anchor="middle">argmax → token ID → decode</text>
+<text x="225.0" y="1197.5" class="note" text-anchor="middle">One predicted next token</text>
+<text x="225" y="1260" class="small" text-anchor="middle">B = batch size · T = sequence length</text>
+<text x="225" y="1286" class="small" text-anchor="middle">Logits are scores before softmax.</text>
+<rect x="465" y="112" width="890" height="1270" rx="20" fill="#ffffff" stroke="#c4b5fd" stroke-width="2"/>
+<text x="910" y="148" class="heading" text-anchor="middle">Inside one LlamaDecoderLayer</text>
+<text x="910" y="176" class="note" text-anchor="middle">Input x: [B, T, 576]</text>
+<path class="edge" d="M 910 187 V 212"/>
+<rect x="720" y="215" width="380" height="65" rx="12" fill="#dcfce7" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="910.0" y="242.5" class="label" text-anchor="middle">input_layernorm</text>
+<text x="910.0" y="267.5" class="note" text-anchor="middle">RMSNorm · ε = 1e−5</text>
+<rect x="525" y="315" width="770" height="355" rx="14" fill="#f0f9ff" stroke="#bae6fd"/>
+<text x="910" y="345" class="heading" text-anchor="middle">Self-attention</text>
+<path class="edge" d="M 910 280 V 365 H 660 V 382"/>
+<path class="edge" d="M 910 365 V 382"/>
+<path class="edge" d="M 910 365 H 1160 V 382"/>
+<rect x="555" y="385" width="210" height="65" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="660.0" y="412.5" class="label" text-anchor="middle">q_proj</text>
+<text x="660.0" y="437.5" class="note" text-anchor="middle">576 → 576</text>
+<rect x="805" y="385" width="210" height="65" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="910.0" y="412.5" class="label" text-anchor="middle">k_proj</text>
+<text x="910.0" y="437.5" class="note" text-anchor="middle">576 → 192</text>
+<rect x="1055" y="385" width="210" height="65" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1160.0" y="412.5" class="label" text-anchor="middle">v_proj</text>
+<text x="1160.0" y="437.5" class="note" text-anchor="middle">576 → 192</text>
+<path class="edge" d="M 660 450 V 472"/>
+<path class="edge" d="M 910 450 V 472"/>
+<rect x="555" y="475" width="210" height="46" rx="12" fill="#ede9fe" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="660.0" y="504.0" class="label" text-anchor="middle">RoPE on Q</text>
+<rect x="805" y="475" width="210" height="46" rx="12" fill="#ede9fe" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="910.0" y="504.0" class="label" text-anchor="middle">RoPE on K</text>
+<path class="edge" d="M 660 521 V 541 H 910 V 553"/>
+<path class="edge" d="M 910 521 V 553"/>
+<path class="edge" d="M 1160 450 V 541 H 970 V 553"/>
+<rect x="640" y="556" width="540" height="48" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="910.0" y="586.0" class="label" text-anchor="middle">Causal attention: softmax(QKᵀ / √d + mask) V</text>
+<text x="910" y="626" class="small" text-anchor="middle">Split into heads; share K/V across query-head groups.</text>
+<text x="910" y="650" class="small" text-anchor="middle">Concatenate attention heads → width 576.</text>
+<path class="edge" d="M 910 670 V 692"/>
+<rect x="720" y="695" width="380" height="60" rx="12" fill="#e0f2fe" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="910.0" y="720.0" class="label" text-anchor="middle">o_proj</text>
+<text x="910.0" y="745.0" class="note" text-anchor="middle">576 → 576</text>
+<path class="edge" d="M 910 755 V 782"/>
+<circle cx="910" cy="802" r="18" fill="#fff" stroke="#64748b" stroke-width="2"/>
+<text x="910" y="808" class="heading" text-anchor="middle">+</text>
+<path class="edge" d="M 910 196 H 500 V 802 H 890"/>
+<text x="510" y="774" class="small" text-anchor="start">residual x</text>
+<path class="edge" d="M 910 820 V 847"/>
+<rect x="720" y="850" width="380" height="65" rx="12" fill="#dcfce7" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="910.0" y="877.5" class="label" text-anchor="middle">post_attention_layernorm</text>
+<text x="910.0" y="902.5" class="note" text-anchor="middle">RMSNorm · ε = 1e−5</text>
+<rect x="580" y="945" width="660" height="300" rx="14" fill="#fff7ed" stroke="#fed7aa"/>
+<text x="910" y="975" class="heading" text-anchor="middle">Gated feed-forward network (MLP)</text>
+<path class="edge" d="M 910 915 V 995 H 755 V 1012"/>
+<path class="edge" d="M 910 995 H 1065 V 1012"/>
+<rect x="630" y="1015" width="250" height="60" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="755.0" y="1040.0" class="label" text-anchor="middle">gate_proj</text>
+<text x="755.0" y="1065.0" class="note" text-anchor="middle">576 → 1,536</text>
+<rect x="940" y="1015" width="250" height="60" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="1065.0" y="1040.0" class="label" text-anchor="middle">up_proj</text>
+<text x="1065.0" y="1065.0" class="note" text-anchor="middle">576 → 1,536</text>
+<path class="edge" d="M 755 1075 V 1092"/>
+<rect x="655" y="1095" width="200" height="42" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="755.0" y="1122.0" class="label" text-anchor="middle">SiLU</text>
+<path class="edge" d="M 755 1137 V 1157 H 890"/>
+<path class="edge" d="M 1065 1075 V 1157 H 930"/>
+<text x="910" y="1165" class="heading" text-anchor="middle">×</text>
+<text x="910" y="1194" class="small" text-anchor="middle">Elementwise product · width 1,536</text>
+<path class="edge" d="M 910 1201 V 1257"/>
+<rect x="720" y="1260" width="380" height="60" rx="12" fill="#ffedd5" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="910.0" y="1285.0" class="label" text-anchor="middle">down_proj</text>
+<text x="910.0" y="1310.0" class="note" text-anchor="middle">1,536 → 576</text>
+<path class="edge" d="M 910 1320 V 1333"/>
+<circle cx="910" cy="1353" r="18" fill="#fff" stroke="#64748b" stroke-width="2"/>
+<text x="910" y="1359" class="heading" text-anchor="middle">+</text>
+<path class="edge" d="M 910 829 H 520 V 1353 H 890"/>
+<text x="530" y="1325" class="small" text-anchor="start">residual after attention</text>
+<path class="edge" d="M 910 1371 V 1406"/>
+<text x="910" y="1430" class="label" text-anchor="middle">Output: [B, T, 576] → next layer (or final RMSNorm)</text>
+<text x="48" y="1460" class="small" text-anchor="start">All shown linear projections have no bias. RoPE adds position information to Q/K; it is separate from token embeddings.</text>
+<path d="M 402 485 H 455" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="6 5"/>
+</svg>

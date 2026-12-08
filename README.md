@@ -8,10 +8,9 @@ Install Python 3.11 and the locked dependencies with uv:
 uv sync
 ```
 
-Run the engine:
+Open `model_runner.ipynb` in your editor, select `.venv/bin/python` as the notebook
+kernel, and run the cells in order. The first model-loading cell downloads the
+pretrained model if it is not already cached.
 
-```sh
-uv run engine.py
-```
-
-For editors, select `.venv/bin/python` as the Python interpreter.
+The notebook handles model loading, tokenization, and saving results. The forward
+pass lives in `engine.py`.

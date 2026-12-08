@@ -13,3 +13,6 @@ env/
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
