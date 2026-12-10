@@ -15,6 +15,34 @@ pretrained model if it is not already cached.
 The notebook handles model loading, tokenization, and saving results. The forward
 pass lives in `engine.py`.
 
+## Generate text in the terminal
+
+Start interactive chat:
+
+```sh
+uv run chatbot.py
+```
+
+Enter a message at `You:` and wait for the response. Conversation history is kept
+in memory. Use `/clear` to reset it, or `/exit`, Ctrl+C, or Ctrl+D to quit.
+Set `--max-new-tokens 50` to change the per-response limit. Terminal chat uses
+the selected checkpoint's chat template, with user/assistant roles and its
+special tokens. The selected checkpoint is SmolLM2-135M-Instruct.
+`from chatbot import generate_chat_reply` also exposes this mode to notebooks.
+The chat interface and chat-template handling live in `chatbot.py`. Plain-text
+`generate()` and single-token `infer()` retain their existing behavior.
+
+For a single prompt:
+
+```sh
+uv run engine.py "The capital of France is" --max-new-tokens 50
+```
+
+This prints the prompt followed by its generated continuation. Generation uses
+greedy decoding and stops at EOS, the token limit (100 by default), or the context
+limit. The first run downloads the model if it is not already cached.
+Use `uv run engine.py --help` to see the command options.
+
 ## Running tests
 
 ```sh

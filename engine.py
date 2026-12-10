@@ -2,7 +2,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 NUM_TYPE = torch.float32
-MODEL_NAME = "HuggingFaceTB/SmolLM2-135M"
+MODEL_NAME = "HuggingFaceTB/SmolLM2-135M-Instruct" # "HuggingFaceTB/SmolLM2-135M"
 MODEL = AutoModelForCausalLM.from_pretrained(MODEL_NAME, dtype=NUM_TYPE)
 MODEL_WEIGHTS = MODEL.state_dict()
 tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
@@ -22,6 +22,42 @@ def infer(text: str) -> str:
 
     token_id = scores.argmax().item()
     return tokenizer.decode([token_id])
+
+
+@torch.inference_mode()
+def generate(text: str, max_new_tokens: int = 100) -> str:
+    """Return a greedy continuation, stopping at EOS, the token limit, or context limit.
+
+    This uses our custom forward pass and recomputes the full prefix each step
+    until a KV cache is implemented. The returned text excludes the prompt.
+    """
+    if max_new_tokens < 0:
+        raise ValueError("max_new_tokens must be non-negative")
+
+    ids = tokenizer(text, return_tensors="pt").input_ids.to(MODEL.device)
+    prompt_length = ids.shape[1]
+    context_limit = MODEL.config.max_position_embeddings
+    if prompt_length == 0:
+        raise ValueError("The prompt must contain at least one token")
+    if prompt_length > context_limit:
+        raise ValueError(f"The prompt exceeds the {context_limit}-token context limit")
+
+    eos_ids = MODEL.config.eos_token_id
+    if eos_ids is None:
+        eos_ids = []
+    elif isinstance(eos_ids, int):
+        eos_ids = [eos_ids]
+
+    for _ in range(min(max_new_tokens, context_limit - prompt_length)):
+        logits = forward(ids)
+        # Select the next token for this single prompt.
+        next_id = logits[:, -1, :].argmax(dim=-1, keepdim=True)
+        # Keep IDs intact: do not decode and re-tokenize between steps.
+        ids = torch.cat((ids, next_id), dim=1)
+        if next_id.item() in eos_ids:
+            break
+
+    return tokenizer.decode(ids[0, prompt_length:], skip_special_tokens=True)
 
 
 def self_attention(x, layer_idx):
@@ -206,3 +242,22 @@ def rms_norm(x, weight, eps):
     # dim = -1 takes mean of the features
     mean_square = x.square().mean(dim=-1, keepdim=True)
     return x * torch.rsqrt(mean_square + eps) * weight
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Generate text with the custom SmolLM2 engine.")
+    parser.add_argument("prompt", help="Starting text (use chatbot.py for interactive chat)")
+    parser.add_argument("--max-new-tokens", type=int, default=100, help="Maximum generated tokens (default: 100)")
+    args = parser.parse_args()
+
+    try:
+        continuation = generate(args.prompt, max_new_tokens=args.max_new_tokens)
+        print(args.prompt + continuation)
+    except ValueError as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()
