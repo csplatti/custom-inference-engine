@@ -1,33 +1,170 @@
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-name = "HuggingFaceTB/SmolLM2-135M"
-tokenizer = AutoTokenizer.from_pretrained(name)
-num_type=torch.float32
-model = AutoModelForCausalLM.from_pretrained(name, dtype=num_type)
+NUM_TYPE = torch.float32
+MODEL_NAME = "HuggingFaceTB/SmolLM2-135M"
+MODEL = AutoModelForCausalLM.from_pretrained(MODEL_NAME, dtype=NUM_TYPE)
+MODEL_WEIGHTS = MODEL.state_dict()
+tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+
 
 @torch.inference_mode()
 def infer(text: str) -> str:
     ids = tokenizer(text, return_tensors="pt").input_ids
 
-    scores = forward(ids)
+    logits = forward(ids)
+    # Diagram: select the first prompt's final position, keeping all vocabulary scores.
+    scores = logits[0, -1].clone()
 
     # logs
     # print(ids.tolist(), scores.shape, repr(tokenizer.decode([scores.argmax().item()])))
     torch.save({"input_ids": ids, "logits": scores}, "reference.pt")
 
-    # TODO: implement real inference. Model calls built in engine
     token_id = scores.argmax().item()
     return tokenizer.decode([token_id])
+
+
+def self_attention(x, layer_idx):
+    """Return concatenated attention heads, before o_proj, without a KV cache."""
+    # Input from input_layernorm: [batch, tokens, 576].
+    # 1. Diagram: q_proj / k_proj / v_proj (576 → 576 / 192 / 192).
+    prefix = f"model.layers.{layer_idx}.self_attn"
+
+    q_weight = MODEL_WEIGHTS[f"{prefix}.q_proj.weight"]
+    k_weight = MODEL_WEIGHTS[f"{prefix}.k_proj.weight"]
+    v_weight = MODEL_WEIGHTS[f"{prefix}.v_proj.weight"]
+
+    # TODO: understand what each of these does
+    q = x @ q_weight.T
+    k = x @ k_weight.T
+    v = x @ v_weight.T
+
+    # 2. Diagram: split into heads.
+    # Q: 9 heads; K/V: 3 heads; each head has 64 features.
+    # TODO: understand heads
+    batch_size, seq_len, _ = x.shape
+
+    num_heads = MODEL.config.num_attention_heads
+    num_kv_heads = MODEL.config.num_key_value_heads
+    head_dim = MODEL.config.hidden_size // num_heads
+
+    q = q.reshape(batch_size, seq_len, num_heads, head_dim).transpose(1, 2)
+    k = k.reshape(batch_size, seq_len, num_kv_heads, head_dim).transpose(1, 2)
+    v = v.reshape(batch_size, seq_len, num_kv_heads, head_dim).transpose(1, 2)
+
+    # 3. Diagram: RoPE on Q / RoPE on K (separate rotations; shapes unchanged).
+    # TODO: understand RoPE
+    q = apply_rope(q)
+    k = apply_rope(k)
+    # V is not rotated.
+
+    # 4. Diagram: share K/V across query-head groups.
+    # Each K/V head is shared by a group of query heads (3 in this model).
+    num_groups = num_heads // num_kv_heads
+    k = k.repeat_interleave(num_groups, dim=1)
+    v = v.repeat_interleave(num_groups, dim=1)
+
+    # TODO: understand causal attention block
+    # 5. Diagram: causal attention — softmax(QKᵀ / √d + mask) V.
+    # 5a. QKᵀ / √d: scores shaped [batch, heads, query_tokens, key_tokens].
+    scores = (q @ k.transpose(-2, -1)) * (head_dim ** -0.5)
+    # 5b. Causal mask: future tokens cannot be attended to (above the diagonal).
+    future_mask = torch.ones(seq_len, seq_len, device=x.device, dtype=torch.bool).triu(1)
+    scores = scores.masked_fill(future_mask, float("-inf"))
+
+    # 5c. Softmax over key tokens, then take a weighted sum of their V vectors.
+    attention_weights = torch.softmax(scores, dim=-1, dtype=torch.float32).to(q.dtype)
+    output = attention_weights @ v
+
+    # TODO: understand step 6
+    # 6. Diagram: concatenate attention heads → width 576.
+    output = output.transpose(1, 2).reshape(batch_size, seq_len, num_heads * head_dim)
+    # The decoder loop applies o_proj and then adds the residual.
+    return output
+
+
+def apply_rope(x: torch.Tensor) -> torch.Tensor:
+    """Rotate one tensor shaped [batch, heads, tokens, head_dim] by position."""
+    seq_len, head_dim = x.shape[-2:]
+    # Positions start at zero for an unpadded prompt with no KV cache.
+    theta = MODEL.config.rope_parameters["rope_theta"]
+    inv_freq = 1.0 / (
+        theta ** (torch.arange(0, head_dim, 2, device=x.device, dtype=torch.float32) / head_dim)
+    )
+    positions = torch.arange(seq_len, device=x.device, dtype=torch.float32)
+    angles = positions[:, None] * inv_freq[None, :]
+    angles = torch.cat((angles, angles), dim=-1)
+    cos = angles.cos().to(x.dtype)[None, None, :, :]
+    sin = angles.sin().to(x.dtype)[None, None, :, :]
+
+    # Llama pairs the first half of each head with the second half.
+    half = head_dim // 2
+    rotated = torch.cat((-x[..., half:], x[..., :half]), dim=-1)
+    return x * cos + rotated * sin
+
+def mlp(x, layer_idx):
+    """Return gated features; the decoder loop applies down_proj and the residual."""
+    prefix = f"model.layers.{layer_idx}.mlp"
+    gate_weight = MODEL_WEIGHTS[f"{prefix}.gate_proj.weight"]
+    up_weight = MODEL_WEIGHTS[f"{prefix}.up_proj.weight"]
+
+    # Diagram: gate_proj and up_proj are parallel branches (576 → 1,536).
+    gate = x @ gate_weight.T
+    up = x @ up_weight.T
+
+    # Diagram: SiLU on the gate branch, then elementwise multiplication.
+    gate = torch.nn.functional.silu(gate)
+    hidden = gate * up
+
+    return hidden
+
+
+def llama_decoder_layer_loop(embeddings):
+    x = embeddings
+    for layer_idx in range(MODEL.config.num_hidden_layers):
+        prefix = f"model.layers.{layer_idx}"
+
+        # attention
+        residual = x
+        x = rms_norm(
+            x,
+            MODEL_WEIGHTS[f"{prefix}.input_layernorm.weight"],
+            MODEL.config.rms_norm_eps,
+        )
+        x = self_attention(x, layer_idx)
+
+        # TODO: understand o_proj
+        # 7. Diagram: o_proj (576 → 576), followed by the residual addition.
+        x = x @ MODEL_WEIGHTS[f"{prefix}.self_attn.o_proj.weight"].T
+        x = residual + x
+
+        # feed-forward branch
+        residual = x
+        # post-attention layernorm
+        x = rms_norm(
+            x,
+            MODEL_WEIGHTS[f"{prefix}.post_attention_layernorm.weight"],
+            MODEL.config.rms_norm_eps,
+        )
+
+        # TODO: understand mlp
+        # gated feed-forward network (mlp)
+        x = mlp(x, layer_idx)
+
+        # TODO: understand down_proj
+        # Diagram: down_proj (1,536 → 576), followed by the residual addition.
+        x = x @ MODEL_WEIGHTS[f"{prefix}.mlp.down_proj.weight"].T
+        x = residual + x
+    return x
 
 # inference mode turns off tracking gradients and other stuff
 # reduces runtime by eliminating things that are only needed for training
 @torch.inference_mode()
 def forward(input_ids: torch.Tensor) -> torch.Tensor:
-    """Return next-token logits for the first prompt in the batch.
+    """Return vocabulary logits for every position: [batch, tokens, vocabulary].
 
-    The caller loads the model in evaluation mode and tokenizes the prompt.
-    Replace the model call here when implementing custom inference.
+    Uses the pretrained weights with our custom decoder implementation.
+    Expects unpadded prompts, without a KV cache.
     """
 
     # inspect model architecture
@@ -36,16 +173,31 @@ def forward(input_ids: torch.Tensor) -> torch.Tensor:
 
     # tokenize inputs
     # print(input_ids)
+    embeddings = embed_tokens(input_ids)
 
+    x = llama_decoder_layer_loop(embeddings)
 
-    return model(input_ids, use_cache=False).logits[0, -1].clone()
+    # Final normalization and vocabulary projection happen after the loop.
+    # final rms_norm
+    x = rms_norm(x, MODEL_WEIGHTS["model.norm.weight"], MODEL.config.rms_norm_eps)
+
+    # Diagram: lm_head (576 → 49,152 vocabulary logits).
+    logits = lm_head(x)
+    return logits
+
+# TODO: understand lm_head
+def lm_head(x: torch.Tensor) -> torch.Tensor:
+    """Project final hidden states into one score per vocabulary token."""
+    return x @ MODEL_WEIGHTS["lm_head.weight"].T
+
 
 @torch.inference_mode()
 def embed_tokens(toks: list[int]) -> torch.Tensor:
     """Look up each token ID in the pretrained embedding weight table."""
-    weights = model.state_dict()["model.embed_tokens.weight"]
+    weights = MODEL_WEIGHTS["model.embed_tokens.weight"]
     token_ids = torch.as_tensor(toks, dtype=torch.long, device=weights.device)
     return weights[token_ids]
+
 
 # TODO: understand rms norm, pre-norm vs. post norm
 # video: https://www.youtube.com/watch?v=QrYSLXX09j8
