@@ -63,21 +63,24 @@ def generate(text: str, max_new_tokens: int = 100) -> str:
 def self_attention(x, layer_idx):
     """Return concatenated attention heads, before o_proj, without a KV cache."""
     # Input from input_layernorm: [batch, tokens, 576].
+    # batches have lists of tokens, each token is an embedding with 576 features
+
     # 1. Diagram: q_proj / k_proj / v_proj (576 → 576 / 192 / 192).
     prefix = f"model.layers.{layer_idx}.self_attn"
 
-    q_weight = MODEL_WEIGHTS[f"{prefix}.q_proj.weight"]
-    k_weight = MODEL_WEIGHTS[f"{prefix}.k_proj.weight"]
-    v_weight = MODEL_WEIGHTS[f"{prefix}.v_proj.weight"]
+    # Query & Key: product qk (q = Qx, k = Kx) used to compare token similarity
+    Q_weight = MODEL_WEIGHTS[f"{prefix}.q_proj.weight"]
+    K_weight = MODEL_WEIGHTS[f"{prefix}.k_proj.weight"]
+    # Value: value Vx added when tokens are similar
+    V_weight = MODEL_WEIGHTS[f"{prefix}.v_proj.weight"]
 
-    # TODO: understand what each of these does
-    q = x @ q_weight.T
-    k = x @ k_weight.T
-    v = x @ v_weight.T
+    # compute q/k/v values for tokens
+    q = x @ Q_weight.T
+    k = x @ K_weight.T
+    v = x @ V_weight.T
 
     # 2. Diagram: split into heads.
     # Q: 9 heads; K/V: 3 heads; each head has 64 features.
-    # TODO: understand heads
     batch_size, seq_len, _ = x.shape
 
     num_heads = MODEL.config.num_attention_heads

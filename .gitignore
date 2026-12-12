@@ -19,3 +19,6 @@ __pycache__/
 
 # Jupyter checkpoints
 .ipynb_checkpoints/
+
+# Generated inference reference
+/reference.pt
