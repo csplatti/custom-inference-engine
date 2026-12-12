@@ -22,3 +22,6 @@ __pycache__/
 
 # Generated inference reference
 /reference.pt
+
+# Local benchmark history
+/benchmark_results.jsonl

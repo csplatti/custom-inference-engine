@@ -43,6 +43,37 @@ greedy decoding and stops at EOS, the token limit (100 by default), or the conte
 limit. The first run downloads the model if it is not already cached.
 Use `uv run engine.py --help` to see the command options.
 
+## Benchmark performance
+
+Run the benchmark before and after a change on the same machine:
+
+```sh
+uv run benchmark_engine.py
+```
+
+It uses two warmups and five timed runs per workload. The two `forward()` cases
+use fixed token IDs with input lengths of 32 and 256. The generation case times
+`generate()` on a fixed prompt with a limit of 16 new tokens, including
+tokenization and text decoding. Generation may end early, so that result is
+request latency in milliseconds.
+
+Each run appends its timing samples, medians, Git commit, working tree status,
+and environment settings to the local, ignored `benchmark_results.jsonl` file.
+The script compares medians with the latest run that has matching settings. A
+negative percentage means the current run was faster. If the generated text
+changes, the script flags it and skips that workload's percentage comparison.
+
+View the saved runs without loading the model:
+
+```sh
+uv run benchmark_engine.py --history
+```
+
+Run on an otherwise idle machine for more consistent timings. Use
+`profile_engine.py` when you want to see which PyTorch operations account for
+the time. Increment `WORKLOAD_VERSION` if you change the benchmark inputs or
+what the timer includes.
+
 ## Running tests
 
 ```sh
