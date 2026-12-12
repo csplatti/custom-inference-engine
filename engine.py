@@ -1,4 +1,5 @@
 import torch
+import numpy as np
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 NUM_TYPE = torch.float32
@@ -28,8 +29,8 @@ def infer(text: str) -> str:
 def generate(text: str, max_new_tokens: int = 100) -> str:
     """Return a greedy continuation, stopping at EOS, the token limit, or context limit.
 
-    This uses our custom forward pass and recomputes the full prefix each step
-    until a KV cache is implemented. The returned text excludes the prompt.
+    Process the prompt once and reuse its cached keys and values during decoding.
+    The returned text excludes the prompt.
     """
     if max_new_tokens < 0:
         raise ValueError("max_new_tokens must be non-negative")
@@ -48,22 +49,29 @@ def generate(text: str, max_new_tokens: int = 100) -> str:
     elif isinstance(eos_ids, int):
         eos_ids = [eos_ids]
 
+    kv_cache = [None] * MODEL.config.num_hidden_layers
+    uncached_ids = ids
+
     for _ in range(min(max_new_tokens, context_limit - prompt_length)):
-        logits = forward(ids)
+        logits = forward(uncached_ids, kv_cache)
         # Select the next token for this single prompt.
         next_id = logits[:, -1, :].argmax(dim=-1, keepdim=True)
         # Keep IDs intact: do not decode and re-tokenize between steps.
         ids = torch.cat((ids, next_id), dim=1)
+        uncached_ids = next_id
         if next_id.item() in eos_ids:
             break
 
     return tokenizer.decode(ids[0, prompt_length:], skip_special_tokens=True)
 
 
-def self_attention(x, layer_idx):
-    """Return concatenated attention heads, before o_proj, without a KV cache."""
+def self_attention(x, layer_idx, kv_cache=None):
+    """Return concatenated attention heads and update the layer cache if provided."""
     # Input from input_layernorm: [batch, tokens, 576].
     # batches have lists of tokens, each token is an embedding with 576 features
+
+    layer_cache = kv_cache[layer_idx] if kv_cache is not None else None
+    past_len = layer_cache[0].shape[-2] if layer_cache is not None else 0
 
     # 1. Diagram: q_proj / k_proj / v_proj (576 → 576 / 192 / 192).
     prefix = f"model.layers.{layer_idx}.self_attn"
@@ -93,9 +101,17 @@ def self_attention(x, layer_idx):
 
     # 3. Diagram: RoPE on Q / RoPE on K (separate rotations; shapes unchanged).
     # TODO: understand RoPE
-    q = apply_rope(q)
-    k = apply_rope(k)
+    q = apply_rope(q, start_pos=past_len)
+    k = apply_rope(k, start_pos=past_len)
     # V is not rotated.
+
+    if layer_cache is not None:
+        past_k, past_v = layer_cache
+        k = torch.cat((past_k, k), dim=-2)
+        v = torch.cat((past_v, v), dim=-2)
+
+    if kv_cache is not None:
+        kv_cache[layer_idx] = (k, v)
 
     # 4. Diagram: share K/V across query-head groups.
     # Each K/V head is shared by a group of query heads (3 in this model).
@@ -107,8 +123,9 @@ def self_attention(x, layer_idx):
     # 5. Diagram: causal attention — softmax(QKᵀ / √d + mask) V.
     # 5a. QKᵀ / √d: scores shaped [batch, heads, query_tokens, key_tokens].
     scores = (q @ k.transpose(-2, -1)) * (head_dim ** -0.5)
-    # 5b. Causal mask: future tokens cannot be attended to (above the diagonal).
-    future_mask = torch.ones(seq_len, seq_len, device=x.device, dtype=torch.bool).triu(1)
+    # 5b. The first query is at position past_len, after the cached tokens.
+    future_mask = torch.ones(seq_len, k.shape[-2], device=x.device, dtype=torch.bool)
+    future_mask = future_mask.triu(past_len + 1)
     scores = scores.masked_fill(future_mask, float("-inf"))
 
     # 5c. Softmax over key tokens, then take a weighted sum of their V vectors.
@@ -122,15 +139,14 @@ def self_attention(x, layer_idx):
     return output
 
 
-def apply_rope(x: torch.Tensor) -> torch.Tensor:
-    """Rotate one tensor shaped [batch, heads, tokens, head_dim] by position."""
+def apply_rope(x: torch.Tensor, start_pos: int = 0) -> torch.Tensor:
+    """Rotate [batch, heads, tokens, head_dim] using positions starting at start_pos."""
     seq_len, head_dim = x.shape[-2:]
-    # Positions start at zero for an unpadded prompt with no KV cache.
     theta = MODEL.config.rope_parameters["rope_theta"]
     inv_freq = 1.0 / (
         theta ** (torch.arange(0, head_dim, 2, device=x.device, dtype=torch.float32) / head_dim)
     )
-    positions = torch.arange(seq_len, device=x.device, dtype=torch.float32)
+    positions = torch.arange(start_pos, start_pos + seq_len, device=x.device, dtype=torch.float32)
     angles = positions[:, None] * inv_freq[None, :]
     angles = torch.cat((angles, angles), dim=-1)
     cos = angles.cos().to(x.dtype)[None, None, :, :]
@@ -158,7 +174,7 @@ def mlp(x, layer_idx):
     return hidden
 
 
-def llama_decoder_layer_loop(embeddings):
+def llama_decoder_layer_loop(embeddings, kv_cache):
     x = embeddings
     for layer_idx in range(MODEL.config.num_hidden_layers):
         prefix = f"model.layers.{layer_idx}"
@@ -170,7 +186,7 @@ def llama_decoder_layer_loop(embeddings):
             MODEL_WEIGHTS[f"{prefix}.input_layernorm.weight"],
             MODEL.config.rms_norm_eps,
         )
-        x = self_attention(x, layer_idx)
+        x = self_attention(x, layer_idx, kv_cache)
 
         # TODO: understand o_proj
         # 7. Diagram: o_proj (576 → 576), followed by the residual addition.
@@ -199,11 +215,11 @@ def llama_decoder_layer_loop(embeddings):
 # inference mode turns off tracking gradients and other stuff
 # reduces runtime by eliminating things that are only needed for training
 @torch.inference_mode()
-def forward(input_ids: torch.Tensor) -> torch.Tensor:
+def forward(uncached_ids: torch.Tensor, kv_cache=None) -> torch.Tensor: # TODO: Add the type of kv_cache
     """Return vocabulary logits for every position: [batch, tokens, vocabulary].
 
     Uses the pretrained weights with our custom decoder implementation.
-    Expects unpadded prompts, without a KV cache.
+    Expects unpadded input tokens and can use a cache of earlier keys and values.
     """
 
     # inspect model architecture
@@ -212,9 +228,9 @@ def forward(input_ids: torch.Tensor) -> torch.Tensor:
 
     # tokenize inputs
     # print(input_ids)
-    embeddings = embed_tokens(input_ids)
+    embeddings = embed_tokens(uncached_ids)
 
-    x = llama_decoder_layer_loop(embeddings)
+    x = llama_decoder_layer_loop(embeddings, kv_cache)
 
     # Final normalization and vocabulary projection happen after the loop.
     # final rms_norm

@@ -29,7 +29,7 @@ def test_generation_stops_at_eos(monkeypatch, tokenizer):
     eos_id = eos_id[0] if isinstance(eos_id, list) else eos_id
     assert eos_id is not None
 
-    def fake_forward(ids):
+    def fake_forward(ids, kv_cache=None):
         calls.append(ids.clone())
         logits = torch.full((1, ids.shape[1], engine.MODEL.config.vocab_size), -100.0)
         logits[0, -1, token_id if len(calls) == 1 else eos_id] = 100.0
@@ -39,7 +39,7 @@ def test_generation_stops_at_eos(monkeypatch, tokenizer):
     result = engine.generate("A prompt", max_new_tokens=10)
 
     assert len(calls) == 2
-    assert calls[1][0, -1].item() == token_id
+    assert calls[1].tolist() == [[token_id]]
     assert result == tokenizer.decode([token_id], skip_special_tokens=True)
 
 
