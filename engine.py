@@ -43,6 +43,12 @@ def generate(text: str, max_new_tokens: int = 100) -> str:
     if prompt_length > context_limit:
         raise ValueError(f"The prompt exceeds the {context_limit}-token context limit")
 
+    return _generate_from_ids(ids, min(max_new_tokens, context_limit - prompt_length))
+
+
+def _generate_from_ids(ids: torch.Tensor, token_budget: int) -> str:
+    """Decode a continuation from prompt IDs within a validated token budget."""
+    prompt_length = ids.shape[1]
     eos_ids = MODEL.config.eos_token_id
     if eos_ids is None:
         eos_ids = []
@@ -52,7 +58,7 @@ def generate(text: str, max_new_tokens: int = 100) -> str:
     kv_cache = [None] * MODEL.config.num_hidden_layers
     uncached_ids = ids
 
-    for _ in range(min(max_new_tokens, context_limit - prompt_length)):
+    for _ in range(token_budget):
         logits = forward(uncached_ids, kv_cache)
         # Select the next token for this single prompt.
         next_id = logits[:, -1, :].argmax(dim=-1, keepdim=True)

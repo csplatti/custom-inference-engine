@@ -1,4 +1,7 @@
+import torch
+
 import chatbot
+import engine
 
 
 def test_chat_keeps_history_and_clears_it(monkeypatch, capsys):
@@ -37,8 +40,6 @@ def test_chat_handles_end_of_input(monkeypatch, capsys):
 
 
 def test_chat_template_generation_matches_reference(reference_model, tokenizer):
-    import torch
-
     messages = [
         {"role": "user", "content": "Hello"},
         {"role": "assistant", "content": "Hello!"},
@@ -59,3 +60,28 @@ def test_chat_template_generation_matches_reference(reference_model, tokenizer):
                 break
     expected = tokenizer.decode(ids[0, prompt_length:], skip_special_tokens=True)
     assert chatbot.generate_chat_reply(messages, max_new_tokens=6) == expected
+
+
+def test_chat_reuses_cache_for_decode(monkeypatch, tokenizer):
+    token_id = tokenizer("Hello", add_special_tokens=False).input_ids[0]
+    eos_id = engine.MODEL.config.eos_token_id
+    eos_id = eos_id[0] if isinstance(eos_id, list) else eos_id
+    assert eos_id is not None
+    calls = []
+
+    def fake_forward(ids, kv_cache):
+        if not calls:
+            assert all(layer_cache is None for layer_cache in kv_cache)
+        calls.append((ids.clone(), kv_cache))
+        logits = torch.zeros((1, ids.shape[1], engine.MODEL.config.vocab_size), device=ids.device)
+        logits[0, -1, token_id if len(calls) == 1 else eos_id] = 1
+        return logits
+
+    monkeypatch.setattr(engine, "forward", fake_forward)
+    reply = chatbot.generate_chat_reply([{"role": "user", "content": "Hi"}], max_new_tokens=3)
+
+    assert len(calls) == 2
+    assert calls[0][0].shape[1] > 1
+    assert calls[1][0].tolist() == [[token_id]]
+    assert calls[1][1] is calls[0][1]
+    assert reply == tokenizer.decode([token_id], skip_special_tokens=True)

@@ -20,8 +20,8 @@ grew from **3.50×** at 32 input tokens to **8.26×** at 512.
 The old generation loop ran a full forward pass over the growing prefix at
 every step. The KV cache version processes the prompt once, then passes just
 the newest token through the decoder and reuses the previous keys and values.
-These timings apply to `engine.generate()`. The terminal chatbot uses its own
-generation loop.
+These timings apply to `engine.generate()`. At the time of the benchmark,
+the terminal chatbot still used its own uncached generation loop.
 
 ### How this was measured
 

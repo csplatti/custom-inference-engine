@@ -2,7 +2,7 @@
 
 import torch
 
-from engine import MODEL, forward, tokenizer
+from engine import MODEL, _generate_from_ids, tokenizer
 
 
 @torch.inference_mode()
@@ -20,15 +20,7 @@ def generate_chat_reply(messages: list[dict[str, str]], max_new_tokens: int = 10
     if remaining <= 0:
         raise ValueError("Conversation is full. Use /clear to start a new one.")
 
-    eos_ids = MODEL.config.eos_token_id
-    eos_ids = [eos_ids] if isinstance(eos_ids, int) else (eos_ids or [])
-    for _ in range(min(max_new_tokens, remaining)):
-        logits = forward(ids)
-        next_id = logits[:, -1, :].argmax(dim=-1, keepdim=True)
-        ids = torch.cat((ids, next_id), dim=1)
-        if next_id.item() in eos_ids:
-            break
-    return tokenizer.decode(ids[0, prompt_length:], skip_special_tokens=True)
+    return _generate_from_ids(ids, min(max_new_tokens, remaining))
 
 
 def chat(max_new_tokens: int = 100):
